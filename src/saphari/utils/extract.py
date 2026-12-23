@@ -1,5 +1,8 @@
 #!/usr/bin/env python
+"""Picks one description per ORF from its homology hits.
 
+The most frequent non-hypothetical description wins; hypothetical only if all hits are.
+"""
 import argparse
 import os
 from collections import Counter

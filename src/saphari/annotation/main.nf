@@ -8,7 +8,7 @@ params.dimmatchamount  = '10'
 params.dimcov          = '20'
 params.dimpi           = '20'
 params.nbevalue        = '0.0001'
-params.nbmatchamount   = '10'
+params.nbmatchamount   = '5'
 params.nbcov           = '20'
 params.nbpi            = '20'
 

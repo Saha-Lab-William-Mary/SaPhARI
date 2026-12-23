@@ -1,16 +1,21 @@
 # containers/Singularity.def
-Bootstrap: docker-daemon
-From: saphari:0.1.0
+# Builds from the published image rather than a local Docker daemon, so the
+# .sif can be rebuilt anywhere. Replace the tag with the release digest
+# (ghcr.io/saha-lab-william-mary/saphari@sha256:...) to pin it exactly.
+Bootstrap: docker
+From: ghcr.io/saha-lab-william-mary/saphari:0.2.0
 
 %labels
   Author SaPhARI
-  Version 0.1.0
-  Description "Local SaPhARI image converted from Docker daemon"
+  Version 0.2.0
+  Description "SaPhARI satellite detection CLI and its dependencies"
 
 %help
   This image provides the 'saphari' CLI and all dependencies.
-  Build it from your local Docker image:
+  Build it with:
     apptainer build saphari.sif containers/Singularity.def
+  Or pull the published image directly:
+    apptainer pull docker://ghcr.io/saha-lab-william-mary/saphari:0.2.0
 
 %runscript
   exec saphari "$@"

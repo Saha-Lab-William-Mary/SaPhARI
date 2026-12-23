@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""
-SaPhARI CLI
+"""Command line entry point.
+
+Runs the annotation workflow, then searches the annotated tables for family regions.
 """
 from __future__ import annotations
 
@@ -12,13 +13,8 @@ import argparse
 import subprocess
 from typing import Dict, List, Any, Tuple
 
-# Package-relative imports (works when installed as a package or run from src)
-try:
-    from .satellite import Satellite  # type: ignore
-    from .convert_output import process_file, export_regions_to_tsv  # type: ignore
-except Exception:  # pragma: no cover - fallback for flat module layout
-    from satellite import Satellite  # type: ignore
-    from convert_output import process_file, export_regions_to_tsv  # type: ignore
+from .satellite import Satellite
+from .convert_output import process_file, export_regions_to_tsv
 
 
 # ----------------------------- helpers -------------------------------------
@@ -133,44 +129,45 @@ def normalize_search_list(user_search: List[str], title_map: Dict[str, str]) -> 
     return deduped
 
 
-def _flatten_proteins(proteins: List[Any]) -> List[str]:
-    """Flatten synonym groups (lists) into individual string tokens.
-    De-duplicate while preserving order.
+def _group_proteins(proteins: List[Any]) -> List[Any]:
+    """Keep synonym groups as tuples so each group counts once toward minnumber.
+    A group is one functional name plus the accessions denoting the same gene.
     """
-    flat: List[str] = []
+    out: List[Any] = []
     for p in proteins:
-        if isinstance(p, list):
-            flat.extend([str(x) for x in p])
+        if isinstance(p, (list, tuple)):
+            group = tuple(dict.fromkeys(str(x) for x in p))  # de-dupe preserving order
+            if group:
+                out.append(group)
         else:
-            flat.append(str(p))
-    seen: set = set()
-    out: List[str] = []
-    for tok in flat:
-        if tok not in seen:
-            seen.add(tok)
-            out.append(tok)
+            out.append(str(p))
     return out
 
 
-def _expand_specific_distances(sd_list: List[Dict[str, Any]]) -> Dict[Tuple[str, str], int]:
-    """Expand pairs with synonym lists into all string x string pairs.
-    If the same pair appears multiple times, keep the max distance.
+def _group_specific_distances(
+    sd_list: List[Dict[str, Any]],
+) -> Dict[Tuple[Tuple[str, ...], Tuple[str, ...]], int]:
+    """One entry per configured pair, each side kept as a synonym tuple.
+    Grouped sides let the distance check measure gene A to gene B, so one
+    configured constraint stays one constraint.
     """
-    out: Dict[Tuple[str, str], int] = {}
+    def side(value: Any) -> Tuple[str, ...]:
+        seq = value if isinstance(value, (list, tuple)) else [value]
+        return tuple(dict.fromkeys(str(v) for v in seq))
+
+    out: Dict[Tuple[Tuple[str, ...], Tuple[str, ...]], int] = {}
     for item in sd_list or []:
         pair = item.get("pair")
-        dist = int(item.get("distance", 0))
         if not pair or len(pair) != 2:
             continue
-        a, b = pair
-        A = a if isinstance(a, list) else [a]
-        B = b if isinstance(b, list) else [b]
-        for aa in A:
-            for bb in B:
-                key = (str(aa), str(bb))
-                prev = out.get(key, 0)
-                if dist > prev:
-                    out[key] = dist
+        try:
+            dist = int(item.get("distance", 0))
+        except (TypeError, ValueError):
+            continue
+        key = (side(pair[0]), side(pair[1]))
+        if not key[0] or not key[1]:
+            continue
+        out[key] = max(out.get(key, 0), dist)
     return out
 
 
@@ -218,33 +215,34 @@ def main() -> None:
                    help="Path that contains 'annotation/main.nf'. Defaults to the installed package dir.")
     g.add_argument("--workflow", "-w",
                    choices=["n_t_a", "m_n_t_a", "a_t_a", "n_b_a", "m_n_b_a"],
-                   help="Nextflow workflow to run (omit if --CDS or --reanalyze).");
+                   help="Nextflow workflow to run (omit if --CDS or --reanalyze).")
     g.add_argument("--CDS", action="store_true",
-                   help="Skip annotation: treat input as GenBank CDS (AA).");
+                   help="Skip annotation: treat input as GenBank CDS (AA).")
     g.add_argument("--reanalyze", action="store_true",
-                   help="Skip annotation: re-run family search on existing annotated TSVs.");
-    g.add_argument("--db", "-d", required=True,
-                   help="Path to DIAMOND protein DB (.dmnd) or BLAST+ DB (for n_b_a workflows).");
+                   help="Skip annotation: re-run family search on existing annotated TSVs.")
+    g.add_argument("--db", "-d", default="",
+                   help="Path to DIAMOND protein DB (.dmnd) or BLAST+ DB (for n_b_a workflows).\n"
+                        "Required for the annotation workflows; unused with --CDS or --reanalyze.")
     g.add_argument("--ndb", "-n", default="",
-                   help="Path to nucleotide BLAST database (if using BLASTn workflows).");
+                   help="Path to nucleotide BLAST database (if using BLASTn workflows).")
 
     # Family search
     s = parser.add_argument_group("Family Search")
     s.add_argument("--families_file", "-F",
-                   help="Optional JSON file defining families (overrides built-in).");
+                   help="Optional JSON file defining families (overrides built-in).")
     s.add_argument("--search", "-f", nargs="+",
-                   help="List of family names to search for. Default = all in JSON.");
+                   help="List of family names to search for. Default = all in JSON.")
     s.add_argument("--output_type", "-t",
                    type=lambda v: v.strip().lower(),
                    choices=["pfpf", "pf"], default="pfpf",
-                   help="pfpf: per-file-per-family; pf: per-family aggregated.");
+                   help="pfpf: per-file-per-family; pf: per-family aggregated.")
 
     # I/O
     io = parser.add_argument_group("Input / Output")
     io.add_argument("--data_dir", "-i", required=True,
-                    help="Input directory: genomes for annotation or annotated TSVs if --reanalyze.");
+                    help="Input directory: genomes for annotation or annotated TSVs if --reanalyze.")
     io.add_argument("--out_dir", "-o", required=True,
-                    help="Output directory (annotated/, RESULTS/, work/).");
+                    help="Output directory (annotated/, RESULTS/, work/).")
 
     # Tuning
     tune = parser.add_argument_group("Annotation Tuning")
@@ -262,7 +260,7 @@ def main() -> None:
     r.add_argument("--cpus", type=int, default=4)
     r.add_argument("--memory", default="8 GB")
     r.add_argument("--profile", default="local")
-    r.add_argument("--container", default="");
+    r.add_argument("--container", default="")
 
     args = parser.parse_args()
 
@@ -293,16 +291,17 @@ def main() -> None:
 
     title_map = build_title_map(families_list)
 
-    # Initialize Satellite and add families with FLATTENED shapes (Option A)
+    # Synonym groups stay tuples, so each group counts once toward minnumber.
     sat = Satellite()
     for fam in families_list:
         sat.add_family(
             title=fam["title"],
-            proteins=_flatten_proteins(fam.get("proteins", [])),  # strings only
+            proteins=_group_proteins(fam.get("proteins", [])),  # synonym groups
             length=fam.get("length"),
             minnumber=fam.get("minnumber"),
             forbidden=fam.get("forbidden", []),
-            specific_distances=_expand_specific_distances(fam.get("specific_distances", [])),  # {(a,b): dist}
+            specific_distances=_group_specific_distances(fam.get("specific_distances", [])),  # {(a,b): dist}
+            check_forbidden_flanks=bool(fam.get("check_forbidden_flanks", False)),
         )
 
     if args.search:
@@ -368,6 +367,9 @@ def main() -> None:
     # 3) Full pipeline (Nextflow + Satellite)
     if not args.workflow:
         sys.stderr.write("Error: --workflow is required unless --CDS or --reanalyze.\n")
+        sys.exit(1)
+    if not args.db:
+        sys.stderr.write("Error: --db is required for the annotation workflows.\n")
         sys.exit(1)
 
     # Sanity-check inputs exist

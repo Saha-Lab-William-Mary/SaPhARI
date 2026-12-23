@@ -1,0 +1,6 @@
+# Normalise every working tree to LF on every platform. A CRLF checkout
+# changes the published sha256 of src/saphari/data/Families.json and breaks
+# the bash and slurm scripts with "bad interpreter: /bin/bash^M".
+* text=auto eol=lf
+
+*.zip binary

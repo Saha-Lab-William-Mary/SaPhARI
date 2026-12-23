@@ -1,0 +1,54 @@
+{
+  "title": "SaPhARI: Satellite Phage Algorithmic Recognition and Interpretation",
+  "description": "<p>Marker-rule-based detection of phage satellites (cfPICI, PICI, P4, EPIP, MFMR, Aci01-2-Phanie) in bacterial and phage genomes, searching annotated ORF tables against user-defined family rules. Families are specified by required markers, forbidden markers, a minimum distinct-marker count and a co-occurrence window, and existing annotations can be re-searched under revised rules without repeating gene prediction.</p><p>Supported by the National Institutes of Health (1R15GM166965-01, 1R15HD077624-01) and a 2026 Charles Center Honors Grant, William &amp; Mary.</p>",
+  "upload_type": "software",
+  "license": "MIT",
+  "access_right": "open",
+  "version": "0.2.0",
+  "language": "eng",
+  "creators": [
+    {
+      "name": "Zheleznyak, Rebecca",
+      "affiliation": "Department of Applied Science, William & Mary"
+    },
+    {
+      "name": "Schaefers, Celia",
+      "affiliation": "Department of Applied Science, William & Mary"
+    },
+    {
+      "name": "Saha, Margaret",
+      "affiliation": "Department of Applied Science, William & Mary"
+    }
+  ],
+  "contributors": [
+    {
+      "name": "Nallapaneni, Namitchandra",
+      "type": "Other",
+      "affiliation": "William & Mary iGEM 2024"
+    }
+  ],
+  "keywords": [
+    "phage satellite",
+    "mobile genetic element",
+    "comparative genomics",
+    "PICI",
+    "cf-PICI",
+    "P4-like",
+    "EPIP"
+  ],
+  "grants": [
+    {
+      "id": "10.13039/100000002::1R15GM166965-01"
+    },
+    {
+      "id": "10.13039/100000002::1R15HD077624-01"
+    }
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/Saha-Lab-William-Mary/SaPhARI",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    }
+  ]
+}

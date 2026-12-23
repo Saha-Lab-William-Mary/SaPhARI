@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-
+"""Writes CDS translations from a GenBank file as amino acid FASTA."""
 import argparse
 import os
 from Bio import SeqIO
@@ -21,8 +21,13 @@ def process_genbank(input_filename):
                     if translation is None:
                         continue
 
+                    # Strand is field 4; the output parser reads fields by position.
+                    strand = feature.location.strand
+                    # A compound location spanning both strands reports None.
+                    strand = strand if strand in (1, -1) else 1
+
                     # Prepare the header
-                    header = f">{protein_name}|{start}|{end}"
+                    header = f">{protein_name}|{start}|{end}|{strand}"
                     if protein_id:  # Add protein ID only if it's present
                         header += f"|{protein_id}"
 

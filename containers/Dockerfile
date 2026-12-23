@@ -1,5 +1,6 @@
 # containers/Dockerfile
 # Reproducible base + system tools (works on amd64/arm64)
+# Pin by digest before the release build: FROM ubuntu:22.04@sha256:...
 FROM ubuntu:22.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -22,12 +23,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # --- Nextflow baked-in & writable for any UID ---
-ARG NXF_VER=25.04.6
-ENV NXF_HOME=/opt/.nextflow \
+# NXF_VER must be an ENV, not an ARG: the launcher reads it at run time to
+# pick a version, and without it the staged JAR is ignored and a current
+# release is downloaded instead.
+ENV NXF_VER=25.10.4 \
+    NXF_HOME=/opt/.nextflow \
     NXF_TEMP=/tmp \
     HOME=/opt/saphari_home
 
-# Install launcher and prefetch the exact JAR (no network at runtime)
+# Install launcher and prefetch the pinned JAR (no network at run time)
 RUN curl -fsSL https://get.nextflow.io -o /usr/local/bin/nextflow \
  && chmod 0755 /usr/local/bin/nextflow \
  && chown root:root /usr/local/bin/nextflow \
@@ -54,8 +58,8 @@ WORKDIR /work
 
 # Keep the container flexible for Nextflow & ad-hoc debugging.
 # `saphari` is now on PATH so both of these work:
-#   docker run --rm saphari:0.1.0 saphari --help
-#   docker run -it --rm saphari:0.1.0 /bin/bash
+#   docker run --rm saphari:0.2.0 saphari --help
+#   docker run -it --rm saphari:0.2.0 /bin/bash
 CMD ["/bin/bash"]
 
 # Optional: a quick health check for CI (uncomment if you like)

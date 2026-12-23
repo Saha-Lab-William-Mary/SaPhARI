@@ -1,13 +1,18 @@
+"""Family rules and the region search.
+
+Scans an annotated gene list for windows holding enough markers and no forbidden one.
+"""
 from Bio import SeqIO
 import os
+import sys
 
 class Satellite:
     
     def __init__(self):
         self.families = []
 
-    def add_family(self, title, proteins=[], length=None, minnumber=None, forbidden=[], specific_distances=None):
-        new_family = self.Family(title, proteins, length, minnumber, forbidden, specific_distances)
+    def add_family(self, title, proteins=None, length=None, minnumber=None, forbidden=None, specific_distances=None, check_forbidden_flanks=False):
+        new_family = self.Family(title, proteins, length, minnumber, forbidden, specific_distances, check_forbidden_flanks)
         self.families.append(new_family)
         return new_family
     
@@ -72,12 +77,12 @@ class Satellite:
                 print(f"{full_path} is not a file.")
 
     class Family:
-        def __init__(self, title, proteins=[], length=None, minnumber=None, forbidden=[], specific_distances=None, check_forbidden_flanks=False):
+        def __init__(self, title, proteins=None, length=None, minnumber=None, forbidden=None, specific_distances=None, check_forbidden_flanks=False):
             self.title = title
-            self.proteins = proteins
+            self.proteins = proteins if proteins else []
             self.length = length
             self.number = minnumber
-            self.forbidden = forbidden
+            self.forbidden = forbidden if forbidden else []
             self.specific_distances = specific_distances if specific_distances else {}
             # New flag: if True, the flanking regions will be checked for forbidden proteins.
             self.check_forbidden_flanks = check_forbidden_flanks
@@ -91,13 +96,105 @@ class Satellite:
         def set_forbidden(self, forbidden):
             self.forbidden = forbidden
 
-        def find_it(self, filepath):
-            found_lines = []
-            all_regions = []
+        @staticmethod
+        def _span(line):
+            # (start, stop) for an annotated line, or None
+            parts = line.split('|')
+            if len(parts) < 3:
+                return None
+            try:
+                return int(parts[1]), int(parts[2])
+            except ValueError:
+                return None
 
+        def _occurrences(self, spec, region_lines):
+            # every span matching spec, which is one name or a tuple of synonyms
+            names = spec if isinstance(spec, tuple) else (spec,)
+            lowered = [n.lower() for n in names]
+            spans = []
+            for line in sorted(region_lines):
+                low = line.lower()
+                if not any(n in low for n in lowered):
+                    continue
+                span = self._span(line)
+                if span is not None:
+                    spans.append(span)
+            return spans
+
+        def _check_specific_distances(self, region_lines):
+            # closest occurrence of each pair must be within its max distance.
+            # A pair missing either gene is not checked; minnumber covers presence.
+            if not self.specific_distances:
+                return True
+
+            for (spec1, spec2), max_distance in self.specific_distances.items():
+                spans1 = self._occurrences(spec1, region_lines)
+                spans2 = self._occurrences(spec2, region_lines)
+                if not spans1 or not spans2:
+                    continue
+                # 0 when the two genes overlap
+                closest = min(
+                    max(0, max(a_start, b_start) - min(a_stop, b_stop))
+                    for a_start, a_stop in spans1
+                    for b_start, b_stop in spans2
+                )
+                if closest > max_distance:
+                    return False
+            return True
+
+        def _merge_regions(self, all_regions):
+            # One candidate per starting line, so a satellite yields many
+            # overlapping ones. Candidates sharing a gene are the same locus.
+            components = []
+            for region in all_regions:
+                lines = set(region[0])
+                if not lines:
+                    continue
+                touching = [c for c in components if c & lines]
+                if touching:
+                    for c in touching:
+                        components.remove(c)
+                        lines |= c
+                components.append(lines)
+
+            merged = []
+            for lines in components:
+                spans = [s for s in (self._span(ln) for ln in lines) if s is not None]
+                if not spans:
+                    continue
+                merged.append((lines,
+                               min(s for s, _ in spans),
+                               max(e for _, e in spans)))
+            # genomic order, so REGION 1 is the leftmost locus
+            merged.sort(key=lambda r: (r[1], r[2]))
+            return merged
+
+        def find_it(self, filepath):
+            """Search an annotated TSV from the annotation workflow."""
             with open(filepath, 'r') as file:
                 lines = file.readlines()
+            return self._search(lines, filepath)
 
+        def find_it_gb_CDS(self, filepath):
+            """Search a GenBank file directly, using its CDS product names."""
+            lines = []
+            with open(filepath, 'r') as file:
+                for record in SeqIO.parse(file, "genbank"):
+                    for feature in record.features:
+                        if feature.type == "CDS":
+                            protein_name = feature.qualifiers.get("product", [""])[0]
+                            start = int(feature.location.start)
+                            stop = int(feature.location.end)
+                            lines.append(f"{protein_name}|{start}|{stop}")
+            return self._search(lines, filepath)
+
+        def _search(self, lines, filepath):
+            """Find every region in one annotated gene list.
+
+            Shared by both input modes, which differ only in how 'lines' is built.
+            """
+            found_lines = []
+            all_regions = []
             def extract_proteins(line):
                 line_lower = line.lower()
                 proteins_found = set()
@@ -117,8 +214,21 @@ class Satellite:
                         return True
                 return False
 
-            # Build index mapping line content → index
-            line_to_index = {line.strip(): idx for idx, line in enumerate(lines)}
+            # Build index mapping line content → index, keeping the first
+            # occurrence so a repeated line cannot drag a region boundary
+            line_to_index = {}
+            duplicates = 0
+            for idx, raw_line in enumerate(lines):
+                key = raw_line.strip()
+                if key in line_to_index:
+                    duplicates += 1
+                else:
+                    line_to_index[key] = idx
+            if duplicates:
+                sys.stderr.write(
+                    f"[WARN] {filepath}: {duplicates} duplicate annotation line(s); "
+                    "using the first occurrence of each for region boundaries.\n"
+                )
 
             # Collect all potential regions
             for i, line in enumerate(lines):
@@ -158,25 +268,8 @@ class Satellite:
                 if not forbidden_found and len(protein_counter) >= self.number and len(group_line) > 0:
                     all_regions.append((set(group_line), i, len(group_line), start_position, min_stop_position))
 
-            # Sort regions by their number of lines in descending order
-            all_regions.sort(key=lambda x: x[2], reverse=True)
-
-            # Ensure regions are unique
-            unique_regions = []
-            seen_regions = set()
-
-            def is_subset(region, existing_regions):
-                region_lines = set(region[0])
-                for existing in existing_regions:
-                    if region_lines.issubset(existing[0]):
-                        return True
-                return False
-
-            for region in all_regions:
-                if not is_subset(region, unique_regions):
-                    region_lines = set(region[0])
-                    seen_regions.add(frozenset(region_lines))
-                    unique_regions.append(region)
+            # one locus per group of overlapping candidates
+            unique_regions = self._merge_regions(all_regions)
 
             # Add auxiliary functions
             def get_flanking_lines(region_start_index, region_end_index):
@@ -197,55 +290,9 @@ class Satellite:
                     return [parts[0].strip(), parts[1].strip()]
                 return [line.strip()]
 
-            def check_specific_distances(region_lines):
-                # Store the positions of found proteins
-                positions = {protein: None for protein_pair in self.specific_distances for protein in protein_pair}
-
-                # Iterate over each specified pair of proteins and their maximum allowable distance
-                for (protein1, protein2), max_distance in self.specific_distances.items():
-                    found_protein1 = found_protein2 = False
-                    for line in region_lines:
-                        # Check for protein1
-                        if isinstance(protein1, tuple):
-                            if any(p.lower() in line.lower() for p in protein1):
-                                parts = line.split('|')
-                                positions[protein1] = (int(parts[1]), int(parts[2]))  # Store start and stop positions
-                                found_protein1 = True
-                        else:
-                            if protein1.lower() in line.lower():
-                                parts = line.split('|')
-                                positions[protein1] = (int(parts[1]), int(parts[2]))  # Store start and stop positions
-                                found_protein1 = True
-
-                        # Check for protein2
-                        if isinstance(protein2, tuple):
-                            if any(p.lower() in line.lower() for p in protein2):
-                                parts = line.split('|')
-                                positions[protein2] = (int(parts[1]), int(parts[2]))  # Store start and stop positions
-                                found_protein2 = True
-                        else:
-                            if protein2.lower() in line.lower():
-                                parts = line.split('|')
-                                positions[protein2] = (int(parts[1]), int(parts[2]))
-                                found_protein2 = True
-
-                        if found_protein1 and found_protein2:
-                            pos1_end = positions[protein1][1]
-                            pos2_start = positions[protein2][0]
-                            distance = abs(pos2_start - pos1_end)
-                            if distance > max_distance:
-                                return False
-                            # Reset for next pair
-                            positions[protein1] = positions[protein2] = None
-                            found_protein1 = found_protein2 = False
-                            continue
-
-                # If all specified pairs meet their distance constraints, return True
-                return True
-
             found_lines = []
-            for idx, (region_lines, _, _, region_start_position, region_end_position) in enumerate(unique_regions):
-                if not check_specific_distances(region_lines):
+            for idx, (region_lines, region_start_position, region_end_position) in enumerate(unique_regions):
+                if not self._check_specific_distances(region_lines):
                     continue
 
                 group_name = f"{self.title} REGION {idx + 1}"
@@ -278,218 +325,6 @@ class Satellite:
                         found_lines.append("")
 
                 # Add core region
-                found_lines.append("\nCore Protein Region:")
-                found_lines.append("")
-                for line in lines[region_start_index:region_end_index + 1]:
-                    split_lines = split_line_content(line)
-                    for split_line in split_lines:
-                        if any(protein.lower() in split_line.lower() for protein in self.proteins if not isinstance(protein, tuple)) or \
-                           any(p.lower() in split_line.lower() for protein in self.proteins if isinstance(protein, tuple) for p in protein):
-                            found_lines.append("CORE PROTEIN: " + split_line)
-                        else:
-                            found_lines.append(split_line)
-                    found_lines.append("")
-                    found_lines.append("")
-
-                if following_flanking:
-                    found_lines.append("\nFollowing Flanking Genes:")
-                    found_lines.append("")
-                    for line in following_flanking:
-                        split_lines = split_line_content(line)
-                        for split_line in split_lines:
-                            if any(protein.lower() in split_line.lower() for protein in self.proteins if not isinstance(protein, tuple)) or \
-                               any(p.lower() in split_line.lower() for protein in self.proteins if isinstance(protein, tuple) for p in protein):
-                                found_lines.append("CORE PROTEIN: " + split_line)
-                            else:
-                                found_lines.append(split_line)
-                        found_lines.append("")
-                        found_lines.append("")
-
-            return found_lines
-
-        def find_it_gb_CDS(self, filepath):
-            found_lines = []
-            all_regions = []
-            lines = []
-
-            with open(filepath, 'r') as file:
-                records = SeqIO.parse(file, "genbank")
-                for record in records:
-                    for feature in record.features:
-                        if feature.type == "CDS":
-                            protein_name = feature.qualifiers.get("product", [""])[0]
-                            start = int(feature.location.start)
-                            stop = int(feature.location.end)
-                            lines.append(f"{protein_name}|{start}|{stop}")
-
-            def extract_proteins(line):
-                line_lower = line.lower()
-                proteins_found = set()
-                for protein in self.proteins:
-                    if isinstance(protein, tuple):
-                        if any(p.lower() in line_lower for p in protein):
-                            proteins_found.add(protein[0].lower())
-                    else:
-                        if protein.lower() in line_lower:
-                            proteins_found.add(protein.lower())
-                return proteins_found
-
-            def contains_forbidden(line):
-                line_lower = line.lower()
-                for protein in self.forbidden:
-                    if protein.lower() in line_lower:
-                        return True
-                return False
-
-            # Build index mapping line content → index
-            line_to_index = {line.strip(): idx for idx, line in enumerate(lines)}
-
-            # Collect all potential regions
-            for i, line in enumerate(lines):
-                line_parts = line.strip().split('|')
-                if len(line_parts) < 3:
-                    continue
-                start_position = int(line_parts[1])
-
-                group_line = []
-                protein_counter = set()
-                min_stop_position = None
-                forbidden_found = False
-
-                for linex in lines[i:]:
-                    linex_parts = linex.strip().split('|')
-                    if len(linex_parts) < 3:
-                        continue
-                    stop_position = int(linex_parts[2])
-
-                    if min_stop_position is None:
-                        min_stop_position = stop_position
-
-                    if (stop_position - start_position <= self.length):
-                        if contains_forbidden(linex):
-                            forbidden_found = True
-                            break
-                        proteins_found = extract_proteins(linex)
-                        if proteins_found:
-                            group_line.append(linex.strip())
-                            protein_counter.update(proteins_found)
-                            min_stop_position = stop_position
-                    else:
-                        break
-
-                if not forbidden_found and len(protein_counter) >= self.number and len(group_line) > 0:
-                    all_regions.append((set(group_line), i, len(group_line), start_position, min_stop_position))
-
-            # Sort regions by number of lines descending
-            all_regions.sort(key=lambda x: x[2], reverse=True)
-
-            # Ensure regions are unique
-            unique_regions = []
-            seen_regions = set()
-
-            def is_subset(region, existing_regions):
-                region_lines = set(region[0])
-                for existing in existing_regions:
-                    if region_lines.issubset(existing[0]):
-                        return True
-                return False
-
-            for region in all_regions:
-                if not is_subset(region, unique_regions):
-                    region_lines = set(region[0])
-                    seen_regions.add(frozenset(region_lines))
-                    unique_regions.append(region)
-
-            # Add auxiliary functions
-            def get_flanking_lines(region_start_index, region_end_index):
-                previous_flanking = []
-                following_flanking = []
-
-                for idx in range(max(0, region_start_index - 5), region_start_index):
-                    previous_flanking.append(lines[idx].strip())
-                
-                for idx in range(region_end_index + 1, min(len(lines), region_end_index + 6)):
-                    following_flanking.append(lines[idx].strip())
-                
-                return previous_flanking, following_flanking
-
-            def split_line_content(line):
-                parts = line.split('\t', 1)
-                if len(parts) > 1:
-                    return [parts[0].strip(), parts[1].strip()]
-                return [line.strip()]
-
-            def check_specific_distances(region_lines):
-                positions = {protein: None for protein_pair in self.specific_distances for protein in protein_pair}
-                for (protein1, protein2), max_distance in self.specific_distances.items():
-                    found_protein1 = found_protein2 = False
-                    for line in region_lines:
-                        if isinstance(protein1, tuple):
-                            if any(p.lower() in line.lower() for p in protein1):
-                                parts = line.split('|')
-                                positions[protein1] = (int(parts[1]), int(parts[2]))
-                                found_protein1 = True
-                        else:
-                            if protein1.lower() in line.lower():
-                                parts = line.split('|')
-                                positions[protein1] = (int(parts[1]), int(parts[2]))
-                                found_protein1 = True
-
-                        if isinstance(protein2, tuple):
-                            if any(p.lower() in line.lower() for p in protein2):
-                                parts = line.split('|')
-                                positions[protein2] = (int(parts[1]), int(parts[2]))
-                                found_protein2 = True
-                        else:
-                            if protein2.lower() in line.lower():
-                                parts = line.split('|')
-                                positions[protein2] = (int(parts[1]), int(parts[2]))
-                                found_protein2 = True
-
-                        if found_protein1 and found_protein2:
-                            pos1_end = positions[protein1][1]
-                            pos2_start = positions[protein2][0]
-                            distance = abs(pos2_start - pos1_end)
-                            if distance > max_distance:
-                                return False
-                            positions[protein1] = positions[protein2] = None
-                            found_protein1 = found_protein2 = False
-                            continue
-
-                return True
-
-            found_lines = []
-            for idx, (region_lines, _, _, region_start_position, region_end_position) in enumerate(unique_regions):
-                if not check_specific_distances(region_lines):
-                    continue
-
-                group_name = f"{self.title} REGION {idx + 1}"
-                found_lines.append(f"\n{group_name}:")
-                found_lines.append("=" * len(group_name))
-
-                region_start_index = min(line_to_index[line] for line in region_lines if line in line_to_index)
-                region_end_index = max(line_to_index[line] for line in region_lines if line in line_to_index)
-
-                previous_flanking, following_flanking = get_flanking_lines(region_start_index, region_end_index)
-
-                if self.check_forbidden_flanks:
-                    if any(contains_forbidden(line) for line in previous_flanking + following_flanking):
-                        continue
-
-                if previous_flanking:
-                    found_lines.append("\nFlanking Genes:")
-                    found_lines.append("")
-                    for line in previous_flanking:
-                        split_lines = split_line_content(line)
-                        for split_line in split_lines:
-                            if any(protein.lower() in split_line.lower() for protein in self.proteins if not isinstance(protein, tuple)) or \
-                               any(p.lower() in split_line.lower() for protein in self.proteins if isinstance(protein, tuple) for p in protein):
-                                found_lines.append("CORE PROTEIN: " + split_line)
-                            else:
-                                found_lines.append(split_line)
-                        found_lines.append("")
-                        found_lines.append("")
-
                 found_lines.append("\nCore Protein Region:")
                 found_lines.append("")
                 for line in lines[region_start_index:region_end_index + 1]:

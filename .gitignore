@@ -1,0 +1,76 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.venv/
+venv/
+
+# Large binaries: container images and databases. Rebuilt from
+# containers/Singularity.def / Dockerfile, or distributed with the data archive.
+*.dmnd
+*.sif
+*.tar
+*.tar.gz
+
+# BLAST nucleotide databases (makeblastdb output)
+*.nsq
+*.nin
+*.nhr
+*.ndb
+*.nos
+*.not
+*.ntf
+*.nto
+*.njs
+*.nog
+*.nsd
+*.nsi
+*.nal
+
+# Nextflow runtime, created inside --out_dir (NXF_HOME is set to the output dir,
+# so the framework download, plugins and secrets land there too)
+work/
+.nextflow/
+.nextflow.log*
+framework/
+plugins/
+secrets/
+tmp/
+
+# Annotation-workflow intermediates (main.nf publishDirs). Only annotated/, the
+# DIAMOND-filtered tables SaPhARI searches, is the workflow's real product.
+amino_acid_orf/
+nucleotide_orf/
+cleaned_orfs/
+protein_DIAMOND_BLAST/
+BLASTn/
+genbanktofasta/
+
+# Slurm job logs
+saphari_pub/slurm_scripts/slurm_logs/
+saphari_pub/slurm_scripts/logs/
+
+# Genome FASTAs fetched by fetch_genome_fastas.py. Too large for git and
+# reproducible from the accession lists in saphari_pub/accession_lists/
+assembled_genomes/
+reference_elements/
+
+# Data. Every result tree and the reference annotations are distributed as the
+# supplementary data archive, not through git.
+saphari_pub/output/
+saphari_pub/annotated/
+saphari_pub/*.zip
+!saphari_pub/annotated_satellites.zip
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Test suite, not tracked for now
+tests/

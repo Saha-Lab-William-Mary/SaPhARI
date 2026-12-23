@@ -1,8 +1,24 @@
 #!/usr/bin/env python3
+"""Turns the region search output into a TSV, one row per gene."""
 import sys
 import os
 import re
 import pandas as pd
+
+CORE_PREFIX = "CORE PROTEIN:"
+
+
+def strip_core_prefix(line):
+    """
+    Remove satellite.py's "CORE PROTEIN: " tag from a line.
+    Returns (line, is_core). The tag can sit on either the gene line or the
+    description line, so both are stripped and the flag kept in its own column.
+    """
+    stripped = line.lstrip()
+    if stripped[:len(CORE_PREFIX)].upper() == CORE_PREFIX:
+        return stripped[len(CORE_PREFIX):].lstrip(), True
+    return line, False
+
 
 def parse_gene_line(line):
     """
@@ -10,6 +26,7 @@ def parse_gene_line(line):
       <gene_id>|<start>|<stop>|<strand>|[optional extra fields...]
     Returns (gene_id, start, stop, strand) or None if malformed.
     """
+    line, _ = strip_core_prefix(line)
     parts = line.strip().split('|')
     if len(parts) < 4:
         return None
@@ -22,8 +39,9 @@ def parse_gene_line(line):
 def parse_blast_line(line):
     """
     Parse a BLAST‐style line. Returns (protein_id, protein_name,
-    percent_identity, percent_coverage, blast_evalue).
+    percent_identity, percent_coverage, blast_evalue, is_core).
     """
+    line, is_core = strip_core_prefix(line.strip())
     line = line.strip()
     tokens = re.split(r'\t+', line)
     if len(tokens) >= 4:
@@ -37,13 +55,13 @@ def parse_blast_line(line):
     else:
         tokens = line.split()
         if len(tokens) < 5:
-            return "", "", "", "", ""
+            return "", "", "", "", "", is_core
         protein_id = tokens[0]
         percent_identity = tokens[-3]
         percent_coverage = tokens[-2]
         blast_evalue = tokens[-1]
         protein_name = " ".join(tokens[1:-3])
-    return protein_id, protein_name, percent_identity, percent_coverage, blast_evalue
+    return protein_id, protein_name, percent_identity, percent_coverage, blast_evalue, is_core
 
 def process_file(filename):
     """
@@ -58,8 +76,8 @@ def process_file(filename):
         ...
       ]
     Each gene_block is a dict with keys:
-      Region, Section, ORF No., Start, Stop, Strand,
-      Protein ID, %ID, %Cov, Blast e-value, Protein Name
+      Region, Section, ORF No., ORF ID, Start, Stop, Strand,
+      Protein ID, %ID, %Cov, Blast e-value, Protein Name, Is Core
     """
     regions = []
     current_region = None
@@ -139,7 +157,8 @@ def process_file(filename):
         # If we're inside a section and this line has a '|' (gene line), parse it
         if current_section and "|" in line:
             gene_line = line
-            # Next non‐empty, non‐header line is the BLAST line
+            # Next non-empty, non-header line is the BLAST line, unless it is
+            # itself a gene: then this gene had no hit and so no description
             j = i + 1
             blast_line = ""
             while j < len(lines):
@@ -150,6 +169,9 @@ def process_file(filename):
                 if next_line.endswith("Genes:") or next_line.endswith("Region:"):
                     j += 1
                     continue
+                if "|" in next_line and parse_gene_line(next_line):
+                    j -= 1          # leave this gene for the next iteration
+                    break
                 blast_line = next_line
                 break
 
@@ -160,12 +182,16 @@ def process_file(filename):
 
             gene_id, start, stop, strand = parsed_gene
             orf_num = gene_id.split("_")[-1] if "_" in gene_id else gene_id
-            prot_id, prot_name, perc_id, perc_cov, blast_evalue = parse_blast_line(blast_line)
+            prot_id, prot_name, perc_id, perc_cov, blast_evalue, is_core = parse_blast_line(blast_line)
+            # the tag may have been on the gene line instead
+            is_core = is_core or strip_core_prefix(gene_line)[1]
 
             gene_block = {
                 "Region": current_region["name"],
                 "Section": current_section,
                 "ORF No.": orf_num,
+                # full Prodigal ORF id, "<record>_<n>": names the contig
+                "ORF ID": gene_id,
                 "Start": start,
                 "Stop": stop,
                 "Strand": strand,
@@ -173,7 +199,8 @@ def process_file(filename):
                 "%ID": perc_id,
                 "%Cov": perc_cov,
                 "Blast e-value": blast_evalue,
-                "Protein Name": prot_name
+                "Protein Name": prot_name,
+                "Is Core": 1 if is_core else 0,
             }
 
             if current_section == "Core":
@@ -198,8 +225,8 @@ def export_regions_to_tsv(regions, output_tsv):
     """
     Given a list of region dicts (as returned by process_file), flatten them and
     write to a TSV with columns:
-      Region, Section, ORF No., Start, Stop, Strand,
-      Protein ID, %ID, %Cov, Blast e-value, Protein Name
+      Region, Section, ORF No., ORF ID, Start, Stop, Strand,
+      Protein ID, %ID, %Cov, Blast e-value, Protein Name, Is Core
     """
     all_blocks = []
     for region in regions:
@@ -208,8 +235,8 @@ def export_regions_to_tsv(regions, output_tsv):
         all_blocks.extend(region["downstream"])
 
     cols = [
-        "Region", "Section", "ORF No.", "Start", "Stop", "Strand",
-        "Protein ID", "%ID", "%Cov", "Blast e-value", "Protein Name"
+        "Region", "Section", "ORF No.", "ORF ID", "Start", "Stop", "Strand",
+        "Protein ID", "%ID", "%Cov", "Blast e-value", "Protein Name", "Is Core"
     ]
 
     if not all_blocks:
