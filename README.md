@@ -315,7 +315,7 @@ saphari --CDS --data_dir <your-genbank-dir> --out_dir out/cds_run
 Markers are matched as case-insensitive substrings of the whole annotation
 line, so a marker also matches any longer description containing it.
 
-Each input file is expected to hold **one record** — a single replicon or
+Each input file is expected to hold **one record** with a single replicon or
 contig. Gene coordinates restart at every record, so a window opened near the
 end of one record does not close at the start of the next, and a region can be
 reported that spans two records. Split multi-contig assemblies into one file
@@ -353,36 +353,6 @@ singularity exec --home $PWD/out -B $PWD:/work -B $PWD/out:/out saphari.sif \
 
 ```
 
-
-## Troubleshooting
-
--   **No input files found** → Check `--data_dir` and bind mounts.
-    
--   **No TSVs produced** → Ensure annotation finished, or provide the right `--reanalyze` path.
-    
--   **Permissions errors** → Add `-u $(id -u):$(id -g)` in Docker.
-    
--   **Slow performance** → Increase `--cpus`/`--memory`; place DBs on SSD/local disk.
-    
-
-## Feedback & Issues
-
-Please use the repository’s **Issues** page to report problems or suggest features.
-
-## Contributing
-
-We welcome contributions! Use GitHub Flow:
-
-1.  **Fork** the repo, create a feature branch.
-    
-2.  Implement changes with clear commits.
-    
-3.  Open a **Pull Request** against `main` with details.
-    
-4.  We’ll review, provide feedback, and merge when ready.
-    
-
-
 ## License
 
 MIT License
@@ -392,6 +362,6 @@ MIT License
 Rebecca Zheleznyak, Celia Schaefers, and Margaret Saha.
 Department of Applied Science, William & Mary.
 
-The initial software version was developed by Namit Nallapaneni as part of the
-2024 William & Mary iGEM team. Thank you to Emma Holley, Eric Walter, Eric
-Bradley, and all of our project sponsors for their advice in developing this tool.
+This work was supported by funding from the National Institutes of Health (1R15GM166965-01 and 1R15HD077624-01) to MSS. This project benefited from a Charles Center Honors Grant in 2026 for RZ.
+
+We thank the 2024 William and Mary iGEM team for their contribution, and Namitchandra Nallapaneni, who as part of the iGEM team developed the initial software. We also acknowledge William & Mary Research Computing for providing computational resources and/or technical support that contributed to this work, https://www.wm.edu/it/rc.
