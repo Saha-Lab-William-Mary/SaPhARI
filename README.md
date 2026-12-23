@@ -6,12 +6,12 @@ The pipeline begins with ORF prediction, followed by functional annotation from 
 
 SaPhARI produces easily-readable TSV reports and is distributed as a fully containerized package (Docker/Apptainer/Singularity) for reproducibility across local, cloud, and HPC environments.
 
-> Developed for the 2024 William & Mary iGEM Team, SaPhARI was nominated for **Best Software Tool** at the iGEM Grand Jamboree.  
+> Initially developed for the 2024 William & Mary iGEM Team, SaPhARI was nominated for **Best Software Tool** at the iGEM Grand Jamboree.  
 > Project page: [https://2024.igem.wiki/william-and-mary/software](https://2024.igem.wiki/william-and-mary/software)
 
-> **Reproducing the manuscript.** The study workflow — rule derivation,
-> reference recovery, the 1,000-genome screen and the supplementary data
-> archive — is documented in [`saphari_pub/README.md`](saphari_pub/README.md).
+> **Reproducing the manuscript.** The study workflow, including rule derivation,
+> reference recovery, 1,000-genome screen and the supplementary data
+> archive, is documented in [`saphari_pub/README.md`](saphari_pub/README.md).
 
 ## Installation
 
